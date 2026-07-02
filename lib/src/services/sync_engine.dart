@@ -157,11 +157,15 @@ class SyncEngine {
 
     final manifest = _db.getManifest(calendarId: calendarId);
     final calendarInfo = _db.getCalendarById(calendarId);
-    final manifestCalendarName =
-        manifest?.calendarName ?? calendarInfo?.name ?? 'My Calendar';
-    final manifestTimezone =
-        manifest?.timezone ?? calendarInfo?.timezone ?? 'UTC';
-    final manifestColor = manifest?.color ?? calendarInfo?.color ?? '#1ED660';
+    final manifestCalendarName = metadataDirty
+        ? (calendarInfo?.name ?? manifest?.calendarName ?? 'My Calendar')
+        : (manifest?.calendarName ?? calendarInfo?.name ?? 'My Calendar');
+    final manifestTimezone = metadataDirty
+        ? (calendarInfo?.timezone ?? manifest?.timezone ?? 'UTC')
+        : (manifest?.timezone ?? calendarInfo?.timezone ?? 'UTC');
+    final manifestColor = metadataDirty
+        ? (calendarInfo?.color ?? manifest?.color ?? '#1ED660')
+        : (manifest?.color ?? calendarInfo?.color ?? '#1ED660');
 
     // Collect ALL old object IDs (every chunk + manifest) so we can delete
     // them after uploading the new slab.
