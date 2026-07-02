@@ -303,6 +303,87 @@ void main() {
       },
     );
 
+    test('pushChanges uploads metadata-only calendar with no events', () async {
+      const calendarId = 'work';
+      final now = DateTime.now().toUtc();
+
+      db.upsertCalendar(
+        CalendarInfo(
+          id: calendarId,
+          name: 'Work',
+          timezone: 'America/New_York',
+          color: '#3366FF',
+          isVisible: true,
+          sortOrder: 1,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      final fakeSia = _RecordingSiaStorageService();
+      final engine = SyncEngine(db, fakeSia);
+
+      await engine.pushChanges(calendarId: calendarId);
+
+      expect(fakeSia.packedUploads, isEmpty);
+      expect(fakeSia.manifestPayloads, hasLength(1));
+      expect(db.isCalendarMetadataDirty(calendarId), isFalse);
+
+      final manifest =
+          jsonDecode(fakeSia.manifestPayloads.first) as Map<String, dynamic>;
+      expect(manifest['chunks'], isEmpty);
+      expect(manifest['calendar_name'], 'Work');
+      expect(manifest['timezone'], 'America/New_York');
+      expect(manifest['color'], '#3366FF');
+    });
+
+    test('metadata-only sync reuses existing chunk object ids', () async {
+      const calendarId = 'work';
+      const period = '2026-04';
+      final now = DateTime.now().toUtc();
+
+      db.upsertCalendar(
+        CalendarInfo(
+          id: calendarId,
+          name: 'Work',
+          timezone: 'America/New_York',
+          color: '#3366FF',
+          isVisible: true,
+          sortOrder: 1,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      db.markCalendarMetadataClean(calendarId);
+      db.upsertEvent(
+        _buildEvent(
+          id: 'event-work',
+          calendarId: calendarId,
+          start: DateTime.utc(2026, 4, 20, 9),
+        ),
+      );
+      db.markEventsClean(period, calendarId: calendarId);
+      db.upsertChunk(period, 'existing-chunk', 0, calendarId: calendarId);
+      db.upsertCalendar(
+        db
+            .getCalendarById(calendarId)!
+            .copyWith(name: 'Work Renamed', updatedAt: DateTime.now().toUtc()),
+      );
+
+      final fakeSia = _RecordingSiaStorageService();
+      final engine = SyncEngine(db, fakeSia);
+
+      await engine.pushChanges(calendarId: calendarId);
+
+      expect(fakeSia.packedUploads, isEmpty);
+      expect(fakeSia.manifestPayloads, hasLength(1));
+
+      final manifest =
+          jsonDecode(fakeSia.manifestPayloads.first) as Map<String, dynamic>;
+      expect(manifest['chunks'], {'2026-04': 'existing-chunk'});
+      expect(manifest['calendar_name'], 'Work Renamed');
+    });
+
     test(
       'pullChanges removes local events missing from updated remote chunk',
       () async {

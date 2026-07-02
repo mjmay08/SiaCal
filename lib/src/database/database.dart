@@ -34,6 +34,7 @@ class AppDatabase {
         name TEXT NOT NULL,
         timezone TEXT NOT NULL DEFAULT 'UTC',
         color TEXT NOT NULL DEFAULT '#1ED660',
+        metadata_dirty INTEGER NOT NULL DEFAULT 0,
         is_visible INTEGER NOT NULL DEFAULT 1,
         sort_order INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
@@ -153,6 +154,13 @@ class AppDatabase {
       );
     }
     _migrateManifestToCalendarPrimaryKey();
+
+    final calendarCols = _db.select("PRAGMA table_info('calendars')");
+    if (!calendarCols.any((r) => r['name'] == 'metadata_dirty')) {
+      _db.execute(
+        'ALTER TABLE calendars ADD COLUMN metadata_dirty INTEGER NOT NULL DEFAULT 0',
+      );
+    }
 
     _db.execute(
       'CREATE INDEX IF NOT EXISTS idx_events_master ON events(master_event_id)',
@@ -719,8 +727,12 @@ class AppDatabase {
     }
 
     final existingCalendar = getCalendarById(targetCalendarId);
+    final hasLocalMetadataChanges = isCalendarMetadataDirty(targetCalendarId);
     final now = DateTime.now().toUtc();
     if (existingCalendar != null) {
+      if (hasLocalMetadataChanges) {
+        return;
+      }
       upsertCalendar(
         existingCalendar.copyWith(
           name: calendarName ?? existingCalendar.name,
@@ -728,6 +740,7 @@ class AppDatabase {
           color: color ?? existingCalendar.color,
           updatedAt: now,
         ),
+        metadataDirty: false,
       );
       return;
     }
@@ -743,6 +756,7 @@ class AppDatabase {
         createdAt: now,
         updatedAt: now,
       ),
+      metadataDirty: false,
     );
   }
 
@@ -805,18 +819,45 @@ class AppDatabase {
     return rows.isEmpty ? null : _rowToCalendar(rows.first);
   }
 
-  void upsertCalendar(CalendarInfo calendar) {
+  List<String> getDirtyCalendarIds() {
+    final rows = _db.select(
+      'SELECT id FROM calendars WHERE metadata_dirty = 1 ORDER BY sort_order, name',
+    );
+    return rows.map((r) => r['id'] as String).toList();
+  }
+
+  bool isCalendarMetadataDirty(String calendarId) {
+    final rows = _db.select(
+      'SELECT metadata_dirty FROM calendars WHERE id = ?',
+      [calendarId],
+    );
+    return rows.isNotEmpty && (rows.first['metadata_dirty'] as int? ?? 0) == 1;
+  }
+
+  void markCalendarMetadataClean(String calendarId) {
+    _db.execute('UPDATE calendars SET metadata_dirty = 0 WHERE id = ?', [
+      calendarId,
+    ]);
+  }
+
+  int getPendingSyncChangeCount() {
+    return getDirtyEvents().length + getDirtyCalendarIds().length;
+  }
+
+  void upsertCalendar(CalendarInfo calendar, {bool metadataDirty = true}) {
+    final existingDirty = isCalendarMetadataDirty(calendar.id);
     _db.execute(
       '''
       INSERT OR REPLACE INTO calendars
-      (id, name, timezone, color, is_visible, sort_order, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      (id, name, timezone, color, metadata_dirty, is_visible, sort_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ''',
       [
         calendar.id,
         calendar.name,
         calendar.timezone,
         calendar.color,
+        metadataDirty || existingDirty ? 1 : 0,
         calendar.isVisible ? 1 : 0,
         calendar.sortOrder,
         calendar.createdAt.toIso8601String(),
