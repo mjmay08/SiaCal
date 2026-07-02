@@ -144,12 +144,15 @@ class SyncEngine {
     ProgressCallback? onProgress,
   }) async {
     final dirtyPeriods = _db.getDirtyPeriods(calendarIds: [calendarId]);
-    if (dirtyPeriods.isEmpty) {
-      _log('pushChanges [$calendarId] — no dirty periods, skipping');
+    final metadataDirty = _db.isCalendarMetadataDirty(calendarId);
+    if (dirtyPeriods.isEmpty && !metadataDirty) {
+      _log(
+        'pushChanges [$calendarId] — no dirty periods or metadata, skipping',
+      );
       return;
     }
     _log(
-      'pushChanges START [$calendarId] — ${dirtyPeriods.length} dirty period(s): $dirtyPeriods',
+      'pushChanges START [$calendarId] — ${dirtyPeriods.length} dirty period(s), metadataDirty=$metadataDirty: $dirtyPeriods',
     );
 
     final manifest = _db.getManifest(calendarId: calendarId);
@@ -172,6 +175,7 @@ class SyncEngine {
     final allPeriods = _db.getAllChunkPeriods(calendarId: calendarId).toSet();
     // Also include dirty periods that may not have a chunk row yet.
     allPeriods.addAll(dirtyPeriods);
+    final shouldReuploadChunks = dirtyPeriods.isNotEmpty;
 
     // Identify deleted periods (all live events have been soft-deleted).
     // Do NOT mark events clean yet — that only happens after the upload
@@ -191,30 +195,33 @@ class SyncEngine {
     // Remove deleted periods from the set of periods to upload.
     allPeriods.removeAll(deletedPeriods);
 
-    // Build uploads for EVERY live chunk + manifest.
+    // Build uploads for EVERY live chunk + manifest when event data changed.
+    // Metadata-only edits can reuse existing chunk object IDs unchanged.
     final uploads = <PackedUpload>[];
     final uploadPeriods = <String>[];
 
-    for (final period in allPeriods) {
-      final events = _db.getAllEventsForPeriod(
-        period,
-        calendarIds: [calendarId],
-      );
-      if (events.isEmpty) continue; // safety: skip empty periods
+    if (shouldReuploadChunks) {
+      for (final period in allPeriods) {
+        final events = _db.getAllEventsForPeriod(
+          period,
+          calendarIds: [calendarId],
+        );
+        if (events.isEmpty) continue; // safety: skip empty periods
 
-      final chunk = Chunk(period: period, events: events);
-      final metadataJson =
-          '{"type":"chunk","period":"$period","calendar_id":"$calendarId"}';
-      uploads.add(
-        PackedUpload(dataJson: chunk.encode(), metadataJson: metadataJson),
-      );
-      uploadPeriods.add(period);
+        final chunk = Chunk(period: period, events: events);
+        final metadataJson =
+            '{"type":"chunk","period":"$period","calendar_id":"$calendarId"}';
+        uploads.add(
+          PackedUpload(dataJson: chunk.encode(), metadataJson: metadataJson),
+        );
+        uploadPeriods.add(period);
 
-      // Schedule old chunk object for deletion.
-      final existing = _db.getChunk(period, calendarId: calendarId);
-      final oldOid = existing?['object_id'] as String?;
-      if (oldOid != null && oldOid.isNotEmpty) {
-        oldIdsToDelete.add(oldOid);
+        // Schedule old chunk object for deletion.
+        final existing = _db.getChunk(period, calendarId: calendarId);
+        final oldOid = existing?['object_id'] as String?;
+        if (oldOid != null && oldOid.isNotEmpty) {
+          oldIdsToDelete.add(oldOid);
+        }
       }
     }
 
@@ -281,11 +288,21 @@ class SyncEngine {
 
     // Map new chunk IDs back to periods.
     final chunks = <String, String>{};
-    for (var i = 0; i < uploadPeriods.length; i++) {
-      final period = uploadPeriods[i];
-      final newObjectId = ids[i];
-      chunks[period] = newObjectId;
-      _db.upsertChunk(period, newObjectId, 0, calendarId: calendarId);
+    if (shouldReuploadChunks) {
+      for (var i = 0; i < uploadPeriods.length; i++) {
+        final period = uploadPeriods[i];
+        final newObjectId = ids[i];
+        chunks[period] = newObjectId;
+        _db.upsertChunk(period, newObjectId, 0, calendarId: calendarId);
+      }
+    } else {
+      for (final period in allPeriods) {
+        final existing = _db.getChunk(period, calendarId: calendarId);
+        final objectId = existing?['object_id'] as String?;
+        if (objectId != null && objectId.isNotEmpty) {
+          chunks[period] = objectId;
+        }
+      }
     }
 
     // Pass 2: Upload manifest with the chunk map embedded in its data.
@@ -342,6 +359,7 @@ class SyncEngine {
     for (final period in dirtyPeriods) {
       _db.markEventsClean(period, calendarId: calendarId);
     }
+    _db.markCalendarMetadataClean(calendarId);
 
     // Delete ALL old objects so the previous slab(s) can be fully pruned.
     if (oldIdsToDelete.isNotEmpty) {

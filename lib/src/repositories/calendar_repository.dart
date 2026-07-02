@@ -247,7 +247,8 @@ class CalendarRepository {
 
   CalendarEvent? getEventById(String id) => _db.getEventById(id);
 
-  void upsertCalendar(CalendarInfo calendar) => _db.upsertCalendar(calendar);
+  void upsertCalendar(CalendarInfo calendar, {bool metadataDirty = true}) =>
+      _db.upsertCalendar(calendar, metadataDirty: metadataDirty);
 
   void deleteCalendar(String calendarId) => _db.deleteCalendar(calendarId);
 

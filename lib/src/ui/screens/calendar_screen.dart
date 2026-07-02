@@ -488,7 +488,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
     final calendarLookup = ref.watch(calendarLookupProvider).value ?? const {};
     final dirtyCount = ref
         .watch(appDatabaseProvider)
-        .maybeWhen(data: (db) => db.getDirtyEvents().length, orElse: () => 0);
+        .maybeWhen(
+          data: (db) => db.getPendingSyncChangeCount(),
+          orElse: () => 0,
+        );
 
     return Scaffold(
       appBar: AppBar(
@@ -509,7 +512,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
               child: const Icon(Icons.sync),
             ),
             tooltip: dirtyCount > 0
-                ? '$dirtyCount event(s) pending upload — tap to sync'
+                ? '$dirtyCount change(s) pending sync — tap to sync'
                 : 'Sync',
             onPressed: _sync,
           ),

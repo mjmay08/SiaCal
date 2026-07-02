@@ -294,7 +294,7 @@ class _SyncStatusTile extends ConsumerWidget {
       data: (db) {
         final syncState = db.getSyncState();
         final lastSync = syncState?.lastSyncAt;
-        final dirtyCount = db.getDirtyEvents().length;
+        final dirtyCount = db.getPendingSyncChangeCount();
         return ListTile(
           leading: Icon(
             dirtyCount > 0 ? Icons.cloud_upload_outlined : Icons.cloud_done,
@@ -305,7 +305,7 @@ class _SyncStatusTile extends ConsumerWidget {
           title: const Text('Sync Status'),
           subtitle: Text(
             dirtyCount > 0
-                ? '$dirtyCount event(s) pending upload'
+                ? '$dirtyCount change(s) pending sync'
                 : lastSync != null
                 ? 'Last synced: ${_formatTime(lastSync)}'
                 : 'Not yet synced',
@@ -419,6 +419,7 @@ class _ManageCalendarsScreen extends ConsumerWidget {
                           isVisible: value,
                           updatedAt: DateTime.now().toUtc(),
                         ),
+                        metadataDirty: false,
                       );
                       ref.invalidate(calendarsProvider);
                       ref.invalidate(eventsForDayProvider);
@@ -542,6 +543,7 @@ class _ManageCalendarsScreen extends ConsumerWidget {
   ) async {
     final nameController = TextEditingController(text: calendar.name);
     var timezone = calendar.timezone;
+    var color = calendar.color;
 
     final updated = await showDialog<bool>(
       context: context,
@@ -556,6 +558,29 @@ class _ManageCalendarsScreen extends ConsumerWidget {
                 controller: nameController,
                 autofocus: true,
                 decoration: const InputDecoration(labelText: 'Calendar name'),
+              ),
+              const SizedBox(height: 12),
+              const Text('Color'),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final swatch in _calendarPalette)
+                    GestureDetector(
+                      onTap: () => setDialogState(() => color = swatch),
+                      child: CircleAvatar(
+                        radius: 12,
+                        backgroundColor: _parseHexColor(swatch),
+                        child: color == swatch
+                            ? const Icon(
+                                Icons.check,
+                                size: 14,
+                                color: Colors.white,
+                              )
+                            : null,
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 12),
               ListTile(
@@ -589,7 +614,10 @@ class _ManageCalendarsScreen extends ConsumerWidget {
     final name = nameController.text.trim();
     if (name.isEmpty) return;
 
-    final changed = name != calendar.name || timezone != calendar.timezone;
+    final changed =
+        name != calendar.name ||
+        timezone != calendar.timezone ||
+        color != calendar.color;
     if (!changed) return;
 
     final repo = ref.read(calendarRepositoryProvider).value;
@@ -597,6 +625,7 @@ class _ManageCalendarsScreen extends ConsumerWidget {
       calendar.copyWith(
         name: name,
         timezone: timezone,
+        color: color,
         updatedAt: DateTime.now().toUtc(),
       ),
     );
