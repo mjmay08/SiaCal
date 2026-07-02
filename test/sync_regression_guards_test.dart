@@ -38,8 +38,36 @@ class _FakeSiaStorageService extends SiaStorageService {
 }
 
 class _RecordingSiaStorageService extends SiaStorageService {
+  final List<(List<SiaObjectEvent>, String, String, bool)> pages;
+  final Map<String, (String, String)> objectsById;
   final List<PackedUpload> packedUploads = [];
   final List<String> manifestPayloads = [];
+  int _pageIndex = 0;
+
+  _RecordingSiaStorageService({
+    this.pages = const [],
+    Map<String, (String, String)> objectsById = const {},
+  }) : objectsById = Map<String, (String, String)>.from(objectsById);
+
+  @override
+  Future<(List<SiaObjectEvent>, String, String, bool)> listObjects(
+    String cursorAfter,
+    String cursorId,
+  ) async {
+    if (_pageIndex >= pages.length) {
+      return (<SiaObjectEvent>[], cursorAfter, cursorId, false);
+    }
+    return pages[_pageIndex++];
+  }
+
+  @override
+  Future<(String, String)> downloadObject(String objectId) async {
+    final payload = objectsById[objectId];
+    if (payload == null) {
+      throw StateError('No fake object registered for $objectId');
+    }
+    return payload;
+  }
 
   @override
   Future<List<String>> uploadPacked(List<PackedUpload> items) async {
@@ -382,6 +410,63 @@ void main() {
           jsonDecode(fakeSia.manifestPayloads.first) as Map<String, dynamic>;
       expect(manifest['chunks'], {'2026-04': 'existing-chunk'});
       expect(manifest['calendar_name'], 'Work Renamed');
+    });
+
+    test('fullSync keeps local dirty metadata after pull then push', () async {
+      const calendarId = 'work';
+      const remoteManifestObjectId = 'manifest-remote';
+      final now = DateTime.now().toUtc();
+
+      db.upsertCalendar(
+        CalendarInfo(
+          id: calendarId,
+          name: 'Local Name',
+          timezone: 'America/New_York',
+          color: '#3366FF',
+          isVisible: true,
+          sortOrder: 1,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      final fakeSia = _RecordingSiaStorageService(
+        pages: [
+          (
+            [
+              const SiaObjectEvent(
+                objectId: remoteManifestObjectId,
+                deleted: false,
+                metadataJson: '{"type":"manifest","calendar_id":"work"}',
+              ),
+            ],
+            'cursor-4',
+            'id-4',
+            false,
+          ),
+        ],
+        objectsById: {
+          remoteManifestObjectId: (
+            '{"calendar_name":"Remote Old","timezone":"UTC","color":"#1ED660","calendar_id":"work","chunks":{}}',
+            '{"type":"manifest","calendar_id":"work"}',
+          ),
+        },
+      );
+
+      final engine = SyncEngine(db, fakeSia);
+      await engine.fullSync();
+
+      expect(fakeSia.manifestPayloads, hasLength(1));
+      final uploaded =
+          jsonDecode(fakeSia.manifestPayloads.first) as Map<String, dynamic>;
+      expect(uploaded['calendar_name'], 'Local Name');
+      expect(uploaded['timezone'], 'America/New_York');
+      expect(uploaded['color'], '#3366FF');
+
+      final localCalendar = db.getCalendarById(calendarId);
+      expect(localCalendar?.name, 'Local Name');
+      expect(localCalendar?.timezone, 'America/New_York');
+      expect(localCalendar?.color, '#3366FF');
     });
 
     test(
