@@ -109,3 +109,5 @@ dart run flutter_native_splash:create
 ## Acknowledgement
 
 This work is supported by a [Sia Foundation](https://sia.tech/) grant.
+
+[<img src="https://github.com/user-attachments/assets/fb0c189d-444c-4ba1-9385-380046218be1" width="375" alt="Built on Sia">](https://sia.tech/)
